@@ -246,6 +246,37 @@ public class Bridge {
         runConsoleTask("停止 MariaDB", "bash /root/.scode/stop-mysql.sh 2>&1");
     }
 
+    /** 运行 proot / rootfs 自检，把详细结果推给前端。 */
+    @JavascriptInterface
+    public void linuxDiagnose() {
+        emit("console:clear", "环境自检");
+        new Thread(() -> {
+            emit("console", "[自检] proot + Ubuntu rootfs…");
+            String json = linux.diagnoseJson();
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(json);
+                String log = o.optString("log", "");
+                for (String line : log.split("\n")) {
+                    if (!line.trim().isEmpty()) emit("console", line);
+                }
+                String retry = o.optString("retryLog", "");
+                for (String line : retry.split("\n")) {
+                    if (!line.trim().isEmpty()) emit("console", line);
+                }
+                if (o.optString("hint").length() > 0) emit("console", "[提示] " + o.optString("hint"));
+                boolean ok = o.optBoolean("exec", false);
+                emit("console", ok ? "[完成] Ubuntu 可以正常启动" : "[失败] Ubuntu 启动自检未通过");
+                if (!ok) {
+                    emit("console", "常见原因：机型禁止执行应用私有目录二进制 / 未安装 rootfs / 存储空间不足");
+                    emit("console", "可尝试：重新安装 Ubuntu 环境，或在设置里关闭「使用 seccomp 加速」后重试");
+                }
+                emitJson("linux:diag", o);
+            } catch (Exception e) {
+                emit("console", "[异常] " + e.getMessage());
+            }
+        }, "scode-doctor").start();
+    }
+
     private void runConsoleTask(String label, String script) {
         emit("console:clear", label);
         linux.runScript(label, script, new LinuxManager.Progress() {
@@ -260,7 +291,7 @@ public class Bridge {
 
             @Override
             public void onDone(boolean ok, String message) {
-                emit("console", (ok ? "✔ " : "✘ ") + message);
+                emit("console", (ok ? "[完成] " : "[失败] ") + message);
                 emitJson("linux:task", new JSONObject());
             }
         });

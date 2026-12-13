@@ -71,7 +71,7 @@
       <div class="pane active" id="pane-preview">
         <iframe id="frame" src="about:blank"></iframe>
         <div id="preview-empty" class="empty-hint">
-          <div class="eh-icon">▶</div>
+          <div class="eh-icon"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M8 5v14l11-7z" fill="currentColor"/></svg></div>
           <div>点击顶部「运行」启动内置服务器</div>
         </div>
       </div>
@@ -116,8 +116,8 @@
   </div>
   <div class="tree-wrap"><div id="tree" class="tree"></div></div>
   <div class="drawer-foot">
-    <button id="open-linux">🐧 Linux 环境</button>
-    <button id="open-settings">⚙️ 设置</button>
+    <button id="open-linux"><svg class="ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 2.5L7 14"/><path d="M13 14h4"/></svg>Linux 环境</button>
+    <button id="open-settings"><svg class="ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>设置</button>
   </div>
 </aside>
 
@@ -149,8 +149,9 @@
     <button class="act" id="btn-linux-db-start">启动数据库</button>
     <button class="act" id="btn-linux-db-stop">停止数据库</button>
     <button class="act" id="btn-linux-term">打开 Ubuntu 终端</button>
+    <button class="act" id="btn-linux-doctor">环境自检 / 查看错误</button>
   </div>
-  <p class="sheet-tip">Ubuntu 以 proot 方式原生运行（无需 root），<code>apt</code> / <code>php</code> / <code>mysql</code> 均可用。安装 PHP 与 MariaDB 需要联网，约 300–500MB。</p>
+  <p class="sheet-tip">Ubuntu 以 proot 方式原生运行（无需 root），<code>apt</code> / <code>php</code> / <code>mysql</code> 均可用，软件源为阿里云 ubuntu-ports。安装 PHP 与 MariaDB 需要联网，约 300–500MB。</p>
 </div>
 
 <div class="sheet" id="settings-sheet">

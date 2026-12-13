@@ -114,6 +114,19 @@ Java_com_scode_ide_TerminalSession_nativeStartPty(JNIEnv *env, jclass clazz,
             if (chdir(cwd_copy) != 0) chdir("/");
         }
         execve(argv_c[0], argv_c, env_c);
+        {
+            // 启动失败时把原因写回终端，便于用户直接看到
+            const char *prog = argv_c[0] ? argv_c[0] : "?";
+            const char *reason = strerror(errno);
+            char msg[512];
+            int n = snprintf(msg, sizeof(msg),
+                             "\r\n[SCode] 无法启动: %s\r\n[SCode] 原因: %s (errno=%d)\r\n",
+                             prog, reason, errno);
+            if (n > 0) {
+                ssize_t ignored = write(STDERR_FILENO, msg, (size_t) n);
+                (void) ignored;
+            }
+        }
         _exit(127);
     }
 

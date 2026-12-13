@@ -30,6 +30,34 @@ public class LinuxManager {
     private static final String ROOTFS_ASSET = "linux/rootfs.pkg";
     private static final String MARKER = ".scode-installed";
 
+    private static final String MIRROR_SCRIPT =
+            "#!/bin/bash\n"
+                    + "set -e\n"
+                    + "echo '==> 切换到阿里云 ubuntu-ports 镜像'\n"
+                    + "rm -f /etc/apt/sources.list.d/ubuntu.sources\n"
+                    + "cat > /etc/apt/sources.list <<'EOF'\n"
+                    + "deb http://mirrors.aliyun.com/ubuntu-ports/ noble main restricted universe multiverse\n"
+                    + "deb http://mirrors.aliyun.com/ubuntu-ports/ noble-updates main restricted universe multiverse\n"
+                    + "deb http://mirrors.aliyun.com/ubuntu-ports/ noble-security main restricted universe multiverse\n"
+                    + "deb http://mirrors.aliyun.com/ubuntu-ports/ noble-backports main restricted universe multiverse\n"
+                    + "EOF\n"
+                    + "printf 'nameserver 223.5.5.5\\nnameserver 223.6.6.6\\n' > /etc/resolv.conf\n"
+                    + "apt-get update\n"
+                    + "echo '[完成] 已使用阿里云镜像'\n";
+
+    private static final String DOCTOR_SCRIPT =
+            "#!/bin/bash\n"
+                    + "echo '--- SCode Ubuntu 自检 ---'\n"
+                    + "echo \"内核: $(uname -srm 2>/dev/null)\"\n"
+                    + "echo \"发行版: $(. /etc/os-release 2>/dev/null; echo $PRETTY_NAME)\"\n"
+                    + "echo \"用户: $(id -un 2>/dev/null) uid=$(id -u)\"\n"
+                    + "echo \"apt 源:\"\n"
+                    + "grep -hE '^(deb|URIs:)' /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null | head -6\n"
+                    + "echo \"php: $(php -v 2>/dev/null | head -1 || echo 未安装)\"\n"
+                    + "echo \"mariadb: $((mariadbd --version 2>/dev/null || echo 未安装))\"\n"
+                    + "if [ -S /run/mysqld/mysqld.sock ]; then echo 'MariaDB 运行中'; else echo 'MariaDB 未启动'; fi\n"
+                    + "echo \"磁盘: $(df -h / | tail -1)\"\n";
+
     private final Context context;
     private final File base;
     private final File rootfs;
@@ -57,11 +85,96 @@ public class LinuxManager {
     }
 
     public File prootBinary() {
-        return new File(App.get().nativeLibDir(), "libproot.so");
+        File nativeLib = new File(App.get().nativeLibDir(), "libproot.so");
+        if (nativeLib.canExecute()) return nativeLib;
+        return ensureCopy(nativeLib, new File(base, "bin/proot"));
+    }
+
+    /** proot 的 guest loader（强依赖，缺失时任何 Linux 程序都无法执行）。 */
+    public File prootLoader() {
+        File nativeLib = new File(App.get().nativeLibDir(), "libproot_loader.so");
+        if (nativeLib.canExecute()) return nativeLib;
+        return ensureCopy(nativeLib, new File(base, "bin/proot-loader"));
+    }
+
+    /** 部分机型解压后的 so 没有执行位，复制到私有目录并 chmod 755。 */
+    private File ensureCopy(File src, File target) {
+        if (!src.exists()) return src;
+        boolean needsCopy = !target.exists() || target.length() != src.length() || !target.canExecute();
+        if (needsCopy) {
+            if (target.getParentFile() != null) target.getParentFile().mkdirs();
+            try (InputStream in = new java.io.FileInputStream(src);
+                 FileOutputStream out = new FileOutputStream(target)) {
+                byte[] buf = new byte[1 << 16];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            } catch (Exception e) {
+                return src;
+            }
+            target.setExecutable(true, false);
+            target.setReadable(true, false);
+        }
+        return target;
     }
 
     public File staticPhpBinary() {
         return new File(App.get().nativeLibDir(), "libphpcli.so");
+    }
+
+    /** 运行期目录：软链缓存、proot 临时目录、带 SONAME 的依赖库。 */
+    public File prootTmpDir() {
+        return new File(base, "proot-tmp");
+    }
+
+    public File link2SymlinkDir() {
+        return new File(base, "l2s");
+    }
+
+    public File supportLibDir() {
+        return new File(base, "lib");
+    }
+
+    /**
+     * proot 依赖 libtalloc.so.2 / libandroid-shmem.so，而 APK 内只能放 lib*.so，
+     * 因此在私有目录生成带版本号的副本，并通过 LD_LIBRARY_PATH 提供给 proot。
+     */
+    public void prepareRuntime() {
+        File libDir = supportLibDir();
+        if (!libDir.exists()) libDir.mkdirs();
+        copyNativeLib("libtalloc.so", new File(libDir, "libtalloc.so.2"));
+        copyNativeLib("libtalloc.so", new File(libDir, "libtalloc.so"));
+        copyNativeLib("libandroid-shmem.so", new File(libDir, "libandroid-shmem.so"));
+        for (File dir : new File[]{prootTmpDir(), link2SymlinkDir()}) {
+            if (!dir.exists()) dir.mkdirs();
+        }
+        try {
+            new File(prootTmpDir(), ".keep").createNewFile();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void copyNativeLib(String name, File target) {
+        File src = new File(App.get().nativeLibDir(), name);
+        if (!src.exists()) return;
+        if (target.exists() && target.length() == src.length()) return;
+        try (InputStream in = new java.io.FileInputStream(src);
+             FileOutputStream out = new FileOutputStream(target)) {
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            target.setReadable(true, false);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean noSeccomp() {
+        return context.getSharedPreferences("scode", Context.MODE_PRIVATE)
+                .getBoolean("proot_no_seccomp", false);
+    }
+
+    private void setNoSeccomp(boolean value) {
+        context.getSharedPreferences("scode", Context.MODE_PRIVATE).edit()
+                .putBoolean("proot_no_seccomp", value).apply();
     }
 
     public String statusJson() {
@@ -84,13 +197,31 @@ public class LinuxManager {
     public String[] prootEnv() {
         List<String> env = new ArrayList<>();
         env.add("PATH=/system/bin:/system/xbin:/vendor/bin");
-        env.add("LD_LIBRARY_PATH=" + App.get().nativeLibDir().getAbsolutePath());
-        env.add("PROOT_TMP_DIR=" + new File(base, "proot-tmp").getAbsolutePath());
+        env.add("LD_LIBRARY_PATH=" + supportLibDir().getAbsolutePath() + ":"
+                + App.get().nativeLibDir().getAbsolutePath());
+        env.add("PROOT_LOADER=" + prootLoader().getAbsolutePath());
+        env.add("PROOT_TMP_DIR=" + prootTmpDir().getAbsolutePath());
+        env.add("PROOT_L2S_DIR=" + link2SymlinkDir().getAbsolutePath());
+        if (noSeccomp()) env.add("PROOT_NO_SECCOMP=1");
         env.add("HOME=/root");
         env.add("TMPDIR=" + App.get().tmpDir().getAbsolutePath());
         env.add("TERM=xterm-256color");
         env.add("LANG=C.UTF-8");
         return env.toArray(new String[0]);
+    }
+
+    /** 实际启动 proot 的 ProcessBuilder（统一补齐运行期依赖目录）。 */
+    public ProcessBuilder processBuilder(List<String> cmd, String workDir) {
+        prepareRuntime();
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.redirectErrorStream(true);
+        pb.directory(new File(workDir));
+        pb.environment().clear();
+        for (String e : prootEnv()) {
+            int i = e.indexOf('=');
+            if (i > 0) pb.environment().put(e.substring(0, i), e.substring(i + 1));
+        }
+        return pb;
     }
 
     /** Builds the proot command line used by the terminal. */
@@ -114,14 +245,19 @@ public class LinuxManager {
             cmd.add("-b");
             cmd.add("/dev/shm");
         }
-        if (projectRoot != null) {
+        if (projectRoot != null && new File(projectRoot).exists()) {
             cmd.add("-b");
             cmd.add(projectRoot + ":/root/project");
         }
-        cmd.add("-b");
-        cmd.add(App.get().projectsDir().getAbsolutePath() + ":/root/projects");
+        File projects = App.get().projectsDir();
+        if (projects != null && projects.exists()) {
+            cmd.add("-b");
+            cmd.add(projects.getAbsolutePath() + ":/root/projects");
+        }
         cmd.add("-b");
         cmd.add(new File(base, "proot-tmp").getAbsolutePath() + ":/tmp");
+        cmd.add("-b");
+        cmd.add(link2SymlinkDir().getAbsolutePath() + ":/tmp/.l2s");
         cmd.add("-w");
         cmd.add("/root");
         cmd.add("/usr/bin/env");
@@ -147,30 +283,131 @@ public class LinuxManager {
     public void runScript(final String label, final String script, final Progress progress) {
         new Thread(() -> {
             Process process = null;
+            StringBuilder tail = new StringBuilder();
             try {
                 List<String> cmd = prootCommand(projectRoot(), script);
-                ProcessBuilder pb = new ProcessBuilder(cmd);
-                pb.redirectErrorStream(true);
-                pb.directory(base);
-                pb.environment().clear();
-                for (String e : prootEnv()) {
-                    int i = e.indexOf('=');
-                    if (i > 0) pb.environment().put(e.substring(0, i), e.substring(i + 1));
-                }
+                ProcessBuilder pb = processBuilder(cmd, base.getAbsolutePath());
                 process = pb.start();
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
-                    while ((line = reader.readLine()) != null) progress.onLog(line);
+                    while ((line = reader.readLine()) != null) {
+                        progress.onLog(line);
+                        tail.append(line).append('\n');
+                        if (tail.length() > 8000) tail.delete(0, 4000);
+                    }
                 }
                 int code = process.waitFor();
-                progress.onDone(code == 0, code == 0 ? label + " 完成" : label + " 失败 (exit " + code + ")");
+                if (code != 0 && !noSeccomp() && needsNoSeccomp(tail.toString())) {
+                    progress.onLog("[SCode] 检测到 seccomp 兼容问题，关闭 seccomp 后重试…");
+                    setNoSeccomp(true);
+                    process.destroy();
+                    process = processBuilder(prootCommand(projectRoot(), script), base.getAbsolutePath()).start();
+                    try (BufferedReader reader = new BufferedReader(
+                            new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = reader.readLine()) != null) progress.onLog(line);
+                    }
+                    code = process.waitFor();
+                }
+                if (code == 0) {
+                    progress.onDone(true, label + " 完成");
+                } else {
+                    String hint = tail.toString().contains("can't open loader")
+                            ? "（缺少 proot loader）" : "";
+                    progress.onDone(false, label + " 失败" + hint + " exit " + code);
+                }
             } catch (Exception e) {
                 progress.onDone(false, label + " 异常: " + e.getMessage());
             } finally {
                 if (process != null) process.destroy();
             }
         }, "scode-script").start();
+    }
+
+    private static boolean needsNoSeccomp(String output) {
+        String s = output.toLowerCase(java.util.Locale.ROOT);
+        return s.contains("seccomp") || s.contains("ptrace") || s.contains("operation not permitted");
+    }
+
+    /** 运行期自检：proot 能否启动、guest 能否执行、loader 是否存在。 */
+    public String diagnoseJson() {
+        org.json.JSONObject o = new org.json.JSONObject();
+        StringBuilder log = new StringBuilder();
+        try {
+            prepareRuntime();
+            o.put("proot", prootBinary().exists());
+            o.put("loader", prootLoader().exists());
+            o.put("rootfs", isInstalled());
+            o.put("libraries", supportLibDir().list() == null ? "" :
+                    android.text.TextUtils.join(",", supportLibDir().list()));
+
+            String version = execCapture(new String[]{prootBinary().getAbsolutePath(), "--version"}, 20000);
+            log.append("$ proot --version\n").append(version).append('\n');
+            o.put("version", version.trim().split("\n")[0]);
+
+            List<String> cmd = prootCommand(null, null);
+            // 去掉末尾的 bash，换成最小化测试命令
+            int idx = cmd.lastIndexOf("/bin/bash");
+            if (idx > 0) {
+                cmd = new ArrayList<>(cmd.subList(0, idx));
+            }
+            cmd.add("/bin/sh");
+            cmd.add("-c");
+            cmd.add("echo SCODE_OK; uname -m; id -u");
+            String probe = execCapture(cmd.toArray(new String[0]), 30000);
+            log.append("$ proot -r rootfs /bin/sh -c 'echo SCODE_OK'\n").append(probe).append('\n');
+            boolean ok = probe.contains("SCODE_OK");
+            o.put("exec", ok);
+            o.put("ok", ok);
+            o.put("log", log.toString());
+            if (!ok && needsNoSeccomp(probe)) {
+                o.put("hint", "疑似 seccomp 限制，已自动切换 PROOT_NO_SECCOMP 后重试一次");
+                setNoSeccomp(true);
+                String retry = execCapture(cmd.toArray(new String[0]), 30000);
+                o.put("retryLog", retry);
+                o.put("ok", retry.contains("SCODE_OK"));
+                o.put("exec", retry.contains("SCODE_OK"));
+            }
+        } catch (Exception e) {
+            try {
+                o.put("ok", false);
+                o.put("log", log + "\n异常: " + e);
+            } catch (Exception ignored) {
+            }
+        }
+        return o.toString();
+    }
+
+    private String execCapture(String[] cmd, long timeoutMs) {
+        Process p = null;
+        StringBuilder out = new StringBuilder();
+        java.util.Timer timer = new java.util.Timer(true);
+        try {
+            p = processBuilder(Arrays.asList(cmd), base.getAbsolutePath()).start();
+            final Process target = p;
+            timer.schedule(new java.util.TimerTask() {
+                @Override
+                public void run() {
+                    try {
+                        target.destroy();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }, timeoutMs);
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) out.append(line).append('\n');
+            }
+            p.waitFor();
+        } catch (Exception e) {
+            out.append("异常: ").append(e.getMessage());
+        } finally {
+            timer.cancel();
+            if (p != null) p.destroy();
+        }
+        return out.toString();
     }
 
     public String projectRoot() {
@@ -201,10 +438,19 @@ public class LinuxManager {
                 }
                 progress.onProgress(88, "写入网络与软件源配置…");
                 configureRootfs();
-                progress.onProgress(98, "完成收尾…");
+                progress.onProgress(92, "准备 proot 运行期依赖…");
+                prepareRuntime();
                 Util.writeText(new File(rootfs, MARKER), String.valueOf(System.currentTimeMillis()));
+                progress.onProgress(96, "自检：启动 Ubuntu…");
+                String diag = diagnoseJson();
+                progress.onLog("自检结果: " + diag);
+                boolean ok = diag.contains("\"exec\":true");
                 progress.onLog("解压耗时 " + ((System.currentTimeMillis() - start) / 1000) + " 秒");
-                progress.onDone(true, "Ubuntu 24.04 安装完成");
+                if (ok) {
+                    progress.onDone(true, "Ubuntu 24.04 安装完成");
+                } else {
+                    progress.onDone(false, "Ubuntu 已解压，但启动自检未通过，请在终端查看输出或点「环境自检」");
+                }
             } catch (Exception e) {
                 progress.onDone(false, "安装失败: " + e.getMessage());
             }
@@ -220,15 +466,27 @@ public class LinuxManager {
         }
 
         Util.writeText(new File(rootfs, "etc/resolv.conf"),
-                "nameserver 223.5.5.5\nnameserver 8.8.8.8\nnameserver 1.1.1.1\n");
+                "nameserver 223.5.5.5\nnameserver 223.6.6.6\nnameserver 8.8.8.8\n");
 
+        // Ubuntu 24.04 默认使用 deb822 格式，必须覆盖，否则 apt 仍走海外 archive.ubuntu.com
+        Util.deleteRecursive(new File(rootfs, "etc/apt/sources.list.d/ubuntu.sources"));
         Util.writeText(new File(rootfs, "etc/apt/sources.list"),
-                "# SCode: Ubuntu 24.04 arm64 ports (http, 无需 ca-certificates)\n"
-                        + "deb http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/ noble main restricted universe multiverse\n"
-                        + "deb http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/ noble-updates main restricted universe multiverse\n"
-                        + "deb http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/ noble-security main restricted universe multiverse\n"
-                        + "deb http://ports.ubuntu.com/ubuntu-ports noble main restricted universe multiverse\n"
-                        + "deb http://ports.ubuntu.com/ubuntu-ports noble-updates main restricted universe multiverse\n");
+                "# SCode: 阿里云 Ubuntu 24.04 arm64 镜像（ubuntu-ports）\n"
+                        + "deb http://mirrors.aliyun.com/ubuntu-ports/ noble main restricted universe multiverse\n"
+                        + "deb http://mirrors.aliyun.com/ubuntu-ports/ noble-updates main restricted universe multiverse\n"
+                        + "deb http://mirrors.aliyun.com/ubuntu-ports/ noble-security main restricted universe multiverse\n"
+                        + "deb http://mirrors.aliyun.com/ubuntu-ports/ noble-backports main restricted universe multiverse\n");
+        Util.writeText(new File(rootfs, "etc/apt/sources.list.d/aliyun.sources"),
+                "Types: deb\n"
+                        + "URIs: http://mirrors.aliyun.com/ubuntu-ports/\n"
+                        + "Suites: noble noble-updates noble-security noble-backports\n"
+                        + "Components: main restricted universe multiverse\n"
+                        + "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n");
+        Util.writeText(new File(rootfs, "etc/apt/preferences.d/99scode"),
+                "Package: *\nPin: origin mirrors.aliyun.com\nPin-Priority: 1001\n");
+
+        // 阻止 dpkg 在 proot 中调用 systemd（无 init，会导致 postinst 失败）
+        writeExecutable("usr/sbin/policy-rc.d", "#!/bin/sh\nexit 101\n");
 
         Util.writeText(new File(rootfs, "etc/apt/apt.conf.d/99scode"),
                 "APT::Install-Recommends \"false\";\n"
@@ -248,44 +506,54 @@ public class LinuxManager {
 
         Util.writeText(new File(rootfs, "root/.scode/setup-web.sh"),
                 "#!/bin/bash\n"
-                        + "set -e\n"
                         + "export DEBIAN_FRONTEND=noninteractive\n"
-                        + "echo '>>> 更新 apt 索引'\n"
-                        + "apt-get update\n"
-                        + "echo '>>> 安装 PHP 8.3 + MariaDB 及常用工具'\n"
-                        + "apt-get install -y --no-install-recommends \\\n"
-                        + "  php-cli php-mysql php-mbstring php-curl php-xml php-zip php-gd \\\n"
-                        + "  mariadb-server mariadb-client \\\n"
-                        + "  curl ca-certificates git nano vim-tiny less procps\n"
-                        + "echo '>>> 初始化 MariaDB 数据目录'\n"
-                        + "mkdir -p /run/mysqld /var/log/mysql\n"
-                        + "chown -R mysql:mysql /run/mysqld /var/log/mysql /var/lib/mysql\n"
-                        + "if [ ! -d /var/lib/mysql/mysql ]; then\n"
-                        + "  mariadb-install-db --user=mysql --datadir=/var/lib/mysql --auth-root-authentication-method=normal\n"
+                        + "export LC_ALL=C\n"
+                        + "set -o pipefail\n"
+                        + "step(){ echo; echo \"==> $*\"; }\n"
+                        + "fail(){ echo \"[失败] $*\"; exit 1; }\n"
+                        + "step '检查网络 (mirrors.aliyun.com)'\n"
+                        + "if ! (echo > /dev/tcp/mirrors.aliyun.com/80) >/dev/null 2>&1; then\n"
+                        + "  echo '[警告] 无法连接阿里云镜像，请检查手机网络'\n"
                         + "fi\n"
-                        + "echo '>>> PHP 版本:'\n"
+                        + "step '更新软件索引 (阿里云 ubuntu-ports)'\n"
+                        + "apt-get update || fail 'apt-get update 失败'\n"
+                        + "step '安装 PHP 8.3 + MariaDB + 常用工具'\n"
+                        + "apt-get install -y --no-install-recommends \\\n"
+                        + "  php-cli php-mysql php-mbstring php-curl php-xml php-zip \\\n"
+                        + "  mariadb-server mariadb-client \\\n"
+                        + "  curl ca-certificates git nano less procps psmisc unzip || fail 'apt-get install 失败'\n"
+                        + "step '初始化 MariaDB 数据目录'\n"
+                        + "mkdir -p /run/mysqld /var/log/mysql\n"
+                        + "chown -R mysql:mysql /run/mysqld /var/log/mysql 2>/dev/null\n"
+                        + "if [ ! -d /var/lib/mysql/mysql ]; then\n"
+                        + "  mariadb-install-db --user=mysql --datadir=/var/lib/mysql \\\n"
+                        + "    --auth-root-authentication-method=normal || fail 'mariadb-install-db 失败'\n"
+                        + "fi\n"
+                        + "step '验证安装'\n"
                         + "php -v | head -2\n"
-                        + "echo '>>> 环境安装完成'\n");
+                        + "mariadbd --version || true\n"
+                        + "echo '[完成] PHP 与 MariaDB 已安装，可执行 scode-start-mysql 启动数据库'\n");
 
         Util.writeText(new File(rootfs, "root/.scode/start-mysql.sh"),
                 "#!/bin/bash\n"
                         + "mkdir -p /run/mysqld /var/log/mysql\n"
                         + "chown -R mysql:mysql /run/mysqld /var/log/mysql 2>/dev/null\n"
                         + "if [ ! -d /var/lib/mysql/mysql ]; then\n"
-                        + "  mariadb-install-db --user=mysql --datadir=/var/lib/mysql --auth-root-authentication-method=normal >/dev/null 2>&1\n"
+                        + "  mariadb-install-db --user=mysql --datadir=/var/lib/mysql \\\n"
+                        + "    --auth-root-authentication-method=normal >/dev/null 2>&1\n"
                         + "fi\n"
                         + "if [ -S /run/mysqld/mysqld.sock ]; then echo 'MariaDB 已在运行'; exit 0; fi\n"
                         + "nohup mariadbd --user=mysql --datadir=/var/lib/mysql \\\n"
                         + "  --socket=/run/mysqld/mysqld.sock --port=3306 --bind-address=127.0.0.1 \\\n"
                         + "  --skip-networking=0 > /var/log/mysql/error.log 2>&1 &\n"
-                        + "for i in $(seq 1 20); do\n"
+                        + "for i in $(seq 1 40); do\n"
                         + "  [ -S /run/mysqld/mysqld.sock ] && break\n"
                         + "  sleep 0.5\n"
                         + "done\n"
                         + "if [ -S /run/mysqld/mysqld.sock ]; then\n"
                         + "  echo 'MariaDB 已启动: mysql -uroot'\n"
                         + "else\n"
-                        + "  echo '启动失败，日志:' && tail -20 /var/log/mysql/error.log\n"
+                        + "  echo '启动失败，日志:' ; tail -20 /var/log/mysql/error.log\n"
                         + "fi\n");
 
         Util.writeText(new File(rootfs, "root/.scode/stop-mysql.sh"),
@@ -296,9 +564,9 @@ public class LinuxManager {
 
         Util.writeText(new File(rootfs, "root/.bashrc"),
                 "source /etc/profile.d/scode.sh\n"
-                        + "echo -e '\\e[38;5;39mSCode Ubuntu 24.04\\e[0m — php / mysql / apt 均可用'\n"
-                        + "echo -e '首次使用请执行: \\e[33mscode-setup-web\\e[0m '\n"
-                        + "echo -e '启动数据库: \\e[33mscode-start-mysql\\e[0m  项目目录: \\e[33m/root/project\\e[0m'\n");
+                        + "echo -e '\\e[38;5;39mSCode Ubuntu 24.04\\e[0m — php / mysql / apt 均可用（阿里云镜像）'\n"
+                        + "echo -e '首次使用: \\e[33mscode-setup-web\\e[0m  启动数据库: \\e[33mscode-start-mysql\\e[0m'\n"
+                        + "echo -e '自检: \\e[33mscode-doctor\\e[0m  换源: \\e[33mscode-mirror\\e[0m  项目: \\e[33m/root/project\\e[0m'\n");
 
         for (String name : new String[]{"setup-web.sh", "start-mysql.sh", "stop-mysql.sh"}) {
             new File(rootfs, "root/.scode/" + name).setExecutable(true, false);
@@ -309,6 +577,8 @@ public class LinuxManager {
         writeExecutable("usr/local/bin/scode-setup-web", String.format(wrapper, "setup-web.sh"));
         writeExecutable("usr/local/bin/scode-start-mysql", String.format(wrapper, "start-mysql.sh"));
         writeExecutable("usr/local/bin/scode-stop-mysql", String.format(wrapper, "stop-mysql.sh"));
+        writeExecutable("usr/local/bin/scode-mirror", MIRROR_SCRIPT);
+        writeExecutable("usr/local/bin/scode-doctor", DOCTOR_SCRIPT);
     }
 
     private void writeExecutable(String path, String content) throws Exception {
