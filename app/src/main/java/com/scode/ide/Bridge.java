@@ -307,11 +307,18 @@ public class Bridge {
 
     @JavascriptInterface
     public void termStart(final String mode, final int cols, final int rows) {
-        terminalMode = mode == null ? "host" : mode;
-        if (terminal != null && terminal.isRunning()) {
+        final String wanted = mode == null ? "host" : mode;
+        final boolean sameMode = terminal != null && terminal.isRunning() && wanted.equals(terminalMode);
+        terminalMode = wanted;
+        if (sameMode) {
             terminal.resize(rows, cols);
             emit("term:ready", terminalMode);
             return;
+        }
+        // 模式变化时必须重启会话，否则会沿用上一个 shell（例如停在宿主 shell 里）
+        if (terminal != null && terminal.isRunning()) {
+            terminal.stop();
+            terminal = null;
         }
         if ("ubuntu".equals(terminalMode) && !linux.isInstalled()) {
             emit("term:data", "Ubuntu 环境尚未安装，请先在侧边栏「Linux 环境」中安装。\r\n");
@@ -341,6 +348,9 @@ public class Bridge {
         terminal = new TerminalSession();
         final int colsFinal = Math.max(cols, 20);
         final int rowsFinal = Math.max(rows, 8);
+        if ("ubuntu".equals(terminalMode)) {
+            emit("term:data", "\u001b[38;5;244m正在启动 proot + Ubuntu 24.04…\u001b[0m\r\n");
+        }
         boolean started = terminal.start(argv.toArray(new String[0]), env.toArray(new String[0]), cwd,
                 new TerminalSession.Listener() {
                     @Override

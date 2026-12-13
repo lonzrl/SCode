@@ -126,10 +126,6 @@ public class LinuxManager {
         return new File(base, "proot-tmp");
     }
 
-    public File link2SymlinkDir() {
-        return new File(base, "l2s");
-    }
-
     public File supportLibDir() {
         return new File(base, "lib");
     }
@@ -144,9 +140,7 @@ public class LinuxManager {
         copyNativeLib("libtalloc.so", new File(libDir, "libtalloc.so.2"));
         copyNativeLib("libtalloc.so", new File(libDir, "libtalloc.so"));
         copyNativeLib("libandroid-shmem.so", new File(libDir, "libandroid-shmem.so"));
-        for (File dir : new File[]{prootTmpDir(), link2SymlinkDir()}) {
-            if (!dir.exists()) dir.mkdirs();
-        }
+        if (!prootTmpDir().exists()) prootTmpDir().mkdirs();
         try {
             new File(prootTmpDir(), ".keep").createNewFile();
         } catch (Exception ignored) {
@@ -201,7 +195,6 @@ public class LinuxManager {
                 + App.get().nativeLibDir().getAbsolutePath());
         env.add("PROOT_LOADER=" + prootLoader().getAbsolutePath());
         env.add("PROOT_TMP_DIR=" + prootTmpDir().getAbsolutePath());
-        env.add("PROOT_L2S_DIR=" + link2SymlinkDir().getAbsolutePath());
         if (noSeccomp()) env.add("PROOT_NO_SECCOMP=1");
         env.add("HOME=/root");
         env.add("TMPDIR=" + App.get().tmpDir().getAbsolutePath());
@@ -228,7 +221,6 @@ public class LinuxManager {
     public List<String> prootCommand(String projectRoot, String command) {
         List<String> cmd = new ArrayList<>();
         cmd.add(prootBinary().getAbsolutePath());
-        cmd.add("--link2symlink");
         cmd.add("--kill-on-exit");
         cmd.add("-0");
         cmd.add("-r");
@@ -256,8 +248,6 @@ public class LinuxManager {
         }
         cmd.add("-b");
         cmd.add(new File(base, "proot-tmp").getAbsolutePath() + ":/tmp");
-        cmd.add("-b");
-        cmd.add(link2SymlinkDir().getAbsolutePath() + ":/tmp/.l2s");
         cmd.add("-w");
         cmd.add("/root");
         cmd.add("/usr/bin/env");
@@ -515,6 +505,9 @@ public class LinuxManager {
                         + "if ! (echo > /dev/tcp/mirrors.aliyun.com/80) >/dev/null 2>&1; then\n"
                         + "  echo '[警告] 无法连接阿里云镜像，请检查手机网络'\n"
                         + "fi\n"
+                        + "step '修复上次中断的 dpkg 状态'\n"
+                        + "dpkg --configure -a >/dev/null 2>&1 || true\n"
+                        + "apt-get -f install -y >/dev/null 2>&1 || true\n"
                         + "step '更新软件索引 (阿里云 ubuntu-ports)'\n"
                         + "apt-get update || fail 'apt-get update 失败'\n"
                         + "step '安装 PHP 8.3 + MariaDB + 常用工具'\n"
