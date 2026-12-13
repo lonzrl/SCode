@@ -145,6 +145,10 @@ public class LinuxManager {
             new File(prootTmpDir(), ".keep").createNewFile();
         } catch (Exception ignored) {
         }
+        if (rootfs.exists() && !new File(rootfs, ".l2s").exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            new File(rootfs, ".l2s").mkdirs();
+        }
     }
 
     private void copyNativeLib(String name, File target) {
@@ -195,6 +199,9 @@ public class LinuxManager {
                 + App.get().nativeLibDir().getAbsolutePath());
         env.add("PROOT_LOADER=" + prootLoader().getAbsolutePath());
         env.add("PROOT_TMP_DIR=" + prootTmpDir().getAbsolutePath());
+        // 硬链接模拟目录必须位于 rootfs 内（guest 可见），否则 dpkg 的 chown 会
+        // 顺着模拟链接找不到文件 —— 这是此前 perl-base 报 ENOENT 的原因。
+        env.add("PROOT_L2S_DIR=" + new File(rootfs, ".l2s").getAbsolutePath());
         if (noSeccomp()) env.add("PROOT_NO_SECCOMP=1");
         env.add("HOME=/root");
         env.add("TMPDIR=" + App.get().tmpDir().getAbsolutePath());
@@ -221,6 +228,7 @@ public class LinuxManager {
     public List<String> prootCommand(String projectRoot, String command) {
         List<String> cmd = new ArrayList<>();
         cmd.add(prootBinary().getAbsolutePath());
+        cmd.add("--link2symlink");
         cmd.add("--kill-on-exit");
         cmd.add("-0");
         cmd.add("-r");
@@ -450,7 +458,7 @@ public class LinuxManager {
     private void configureRootfs() throws Exception {
         // directories that are usually bind mounts on a real host
         for (String dir : new String[]{"dev", "dev/pts", "dev/shm", "proc", "sys", "run", "tmp",
-                "root", "root/.scode", "var/lib/mysql", "var/log/mysql", "var/run"}) {
+                "root", "root/.scode", "var/lib/mysql", "var/log/mysql", "var/run", ".l2s"}) {
             //noinspection ResultOfMethodCallIgnored
             new File(rootfs, dir).mkdirs();
         }
@@ -522,10 +530,13 @@ public class LinuxManager {
                         + "  mariadb-install-db --user=mysql --datadir=/var/lib/mysql \\\n"
                         + "    --auth-root-authentication-method=normal || fail 'mariadb-install-db 失败'\n"
                         + "fi\n"
+                        + "step '启动数据库并创建账号'\n"
+                        + "bash /root/.scode/start-mysql.sh || true\n"
+                        + "bash /root/.scode/db-init.sh || true\n"
                         + "step '验证安装'\n"
                         + "php -v | head -2\n"
                         + "mariadbd --version || true\n"
-                        + "echo '[完成] PHP 与 MariaDB 已安装，可执行 scode-start-mysql 启动数据库'\n");
+                        + "echo '[完成] PHP 与 MariaDB 已就绪，数据库账号 scode / scode'\n");
 
         Util.writeText(new File(rootfs, "root/.scode/start-mysql.sh"),
                 "#!/bin/bash\n"
@@ -538,16 +549,37 @@ public class LinuxManager {
                         + "if [ -S /run/mysqld/mysqld.sock ]; then echo 'MariaDB 已在运行'; exit 0; fi\n"
                         + "nohup mariadbd --user=mysql --datadir=/var/lib/mysql \\\n"
                         + "  --socket=/run/mysqld/mysqld.sock --port=3306 --bind-address=127.0.0.1 \\\n"
-                        + "  --skip-networking=0 > /var/log/mysql/error.log 2>&1 &\n"
+                        + "  --skip-networking=0 --innodb-use-native-aio=0 --innodb-flush-method=fsync \\\n"
+                        + "  > /var/log/mysql/error.log 2>&1 &\n"
                         + "for i in $(seq 1 40); do\n"
                         + "  [ -S /run/mysqld/mysqld.sock ] && break\n"
                         + "  sleep 0.5\n"
                         + "done\n"
                         + "if [ -S /run/mysqld/mysqld.sock ]; then\n"
-                        + "  echo 'MariaDB 已启动: mysql -uroot'\n"
+                        + "  echo 'MariaDB 已启动'\n"
+                        + "  bash /root/.scode/db-init.sh\n"
                         + "else\n"
                         + "  echo '启动失败，日志:' ; tail -20 /var/log/mysql/error.log\n"
                         + "fi\n");
+
+        Util.writeText(new File(rootfs, "root/.scode/db-init.sh"),
+                "#!/bin/bash\n"
+                        + "for i in $(seq 1 40); do [ -S /run/mysqld/mysqld.sock ] && break; sleep 0.5; done\n"
+                        + "if ! mysql -uroot -e 'SELECT 1' >/dev/null 2>&1; then\n"
+                        + "  echo '数据库尚未运行，跳过账号初始化'\n"
+                        + "  exit 0\n"
+                        + "fi\n"
+                        + "mysql -uroot <<'SQL'\n"
+                        + "CREATE DATABASE IF NOT EXISTS scode CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"
+                        + "CREATE USER IF NOT EXISTS 'scode'@'localhost' IDENTIFIED BY 'scode';\n"
+                        + "CREATE USER IF NOT EXISTS 'scode'@'127.0.0.1' IDENTIFIED BY 'scode';\n"
+                        + "CREATE USER IF NOT EXISTS 'scode'@'%' IDENTIFIED BY 'scode';\n"
+                        + "GRANT ALL PRIVILEGES ON *.* TO 'scode'@'localhost' WITH GRANT OPTION;\n"
+                        + "GRANT ALL PRIVILEGES ON *.* TO 'scode'@'127.0.0.1' WITH GRANT OPTION;\n"
+                        + "GRANT ALL PRIVILEGES ON *.* TO 'scode'@'%' WITH GRANT OPTION;\n"
+                        + "FLUSH PRIVILEGES;\n"
+                        + "SQL\n"
+                        + "echo '数据库账号: scode / scode   示例库: scode   连接: mysql -uscode -pscode'\n");
 
         Util.writeText(new File(rootfs, "root/.scode/stop-mysql.sh"),
                 "#!/bin/bash\n"
@@ -561,7 +593,7 @@ public class LinuxManager {
                         + "echo -e '首次使用: \\e[33mscode-setup-web\\e[0m  启动数据库: \\e[33mscode-start-mysql\\e[0m'\n"
                         + "echo -e '自检: \\e[33mscode-doctor\\e[0m  换源: \\e[33mscode-mirror\\e[0m  项目: \\e[33m/root/project\\e[0m'\n");
 
-        for (String name : new String[]{"setup-web.sh", "start-mysql.sh", "stop-mysql.sh"}) {
+        for (String name : new String[]{"setup-web.sh", "start-mysql.sh", "stop-mysql.sh", "db-init.sh"}) {
             new File(rootfs, "root/.scode/" + name).setExecutable(true, false);
         }
 
@@ -570,6 +602,7 @@ public class LinuxManager {
         writeExecutable("usr/local/bin/scode-setup-web", String.format(wrapper, "setup-web.sh"));
         writeExecutable("usr/local/bin/scode-start-mysql", String.format(wrapper, "start-mysql.sh"));
         writeExecutable("usr/local/bin/scode-stop-mysql", String.format(wrapper, "stop-mysql.sh"));
+        writeExecutable("usr/local/bin/scode-db-init", String.format(wrapper, "db-init.sh"));
         writeExecutable("usr/local/bin/scode-mirror", MIRROR_SCRIPT);
         writeExecutable("usr/local/bin/scode-doctor", DOCTOR_SCRIPT);
     }

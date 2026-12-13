@@ -65,10 +65,11 @@ public class PreviewServer {
         File php = linux.staticPhpBinary();
         for (int attempt = 0; attempt < 3; attempt++) {
             this.port = basePort + attempt;
-            if (!"static".equals(preferredMode) && php.exists() && tryStartPhp(php, rootPath, "php-static")) {
+            // 已安装 Ubuntu 时优先用系统 PHP：扩展齐全，且能直连 MariaDB
+            if (!"static".equals(preferredMode) && linux.hasUbuntuPhp() && tryStartUbuntuPhp(rootPath)) {
                 return status();
             }
-            if (!"static".equals(preferredMode) && linux.hasUbuntuPhp() && tryStartUbuntuPhp(rootPath)) {
+            if (!"static".equals(preferredMode) && php.exists() && tryStartPhp(php, rootPath, "php-static")) {
                 return status();
             }
             if (startFallback(rootPath)) return status();
