@@ -1,0 +1,18 @@
+# Gradle / Android build output
+.gradle/
+build/
+app/build/
+app/.cxx/
+.cxx/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

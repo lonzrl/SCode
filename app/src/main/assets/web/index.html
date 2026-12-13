@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0A0D11">
+<title>SCode</title>
+<link rel="stylesheet" href="vendor/codemirror/codemirror.css">
+<link rel="stylesheet" href="vendor/codemirror/addon/dialog/dialog.css">
+<link rel="stylesheet" href="vendor/xterm/xterm.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <button class="icon-btn" id="btn-drawer" aria-label="文件列表">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+    <div class="file-title">
+      <span id="file-name">SCode</span>
+      <span id="dirty-dot" class="dot hidden"></span>
+    </div>
+    <div class="top-actions">
+      <button class="pill primary" id="btn-run">
+        <svg viewBox="0 0 24 24" width="14" height="14"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+        <span>运行</span>
+      </button>
+      <button class="icon-btn" id="btn-panel" title="终端">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 5h16v14H4z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M7 9l3 3-3 3M13 15h4" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round"/></svg>
+      </button>
+      <button class="icon-btn" id="btn-more" title="更多">
+        <svg viewBox="0 0 24 24" width="20" height="20"><circle cx="12" cy="5" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="19" r="1.8" fill="currentColor"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <nav id="tabbar"></nav>
+
+  <main id="editor-host">
+    <textarea id="code" spellcheck="false"></textarea>
+    <div id="welcome" class="welcome">
+      <div class="welcome-inner">
+        <div class="welcome-logo">&lt;/&gt;</div>
+        <h1>SCode</h1>
+        <p class="muted">HTML · CSS · JS · PHP 移动端编辑器<br>内置 Ubuntu 24.04（proot）与真实 MySQL</p>
+        <div class="welcome-actions">
+          <button class="pill primary" id="welcome-open">打开文件</button>
+          <button class="pill ghost" id="welcome-linux">Linux 环境</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <section id="panel" class="collapsed">
+    <div class="panel-head">
+      <div class="panel-tabs">
+        <button class="ptab active" data-panel="preview">预览</button>
+        <button class="ptab" data-panel="terminal">终端</button>
+        <button class="ptab" data-panel="console">输出</button>
+      </div>
+      <div class="panel-tools">
+        <button class="icon-btn sm" id="btn-reload" title="刷新">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path d="M20 11a8 8 0 10-2.3 6.3M20 5v6h-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="icon-btn sm" id="btn-panel-close" title="收起">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="panel-body">
+      <div class="pane active" id="pane-preview">
+        <iframe id="frame" src="about:blank"></iframe>
+        <div id="preview-empty" class="empty-hint">
+          <div class="eh-icon">▶</div>
+          <div>点击顶部「运行」启动内置服务器</div>
+        </div>
+      </div>
+      <div class="pane" id="pane-terminal">
+        <div id="xterm"></div>
+        <div id="term-toolbar">
+          <button data-key="TAB">Tab</button>
+          <button data-key="CTRL_C">Ctrl-C</button>
+          <button data-key="ESC">Esc</button>
+          <button data-key="UP">↑</button>
+          <button data-key="DOWN">↓</button>
+          <button id="term-mode">主机</button>
+          <button id="term-kbd">键盘</button>
+        </div>
+      </div>
+      <div class="pane" id="pane-console"><pre id="console"></pre></div>
+    </div>
+  </section>
+
+  <footer id="statusbar">
+    <span id="status-pos">Ln 1, Col 1</span>
+    <span id="status-lang">Plain</span>
+    <span id="status-server"><i class="led"></i><span>PHP 未启动</span></span>
+  </footer>
+</div>
+
+<aside id="drawer">
+  <div class="drawer-head">
+    <div>
+      <div class="brand">SCode</div>
+      <div class="brand-sub" id="drawer-sub">项目文件</div>
+    </div>
+    <button class="icon-btn" id="drawer-close">
+      <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+  <div class="root-path" id="root-path" title="点击修改项目目录">/storage/emulated/0</div>
+  <div class="drawer-actions">
+    <button data-act="new-file">＋ 文件</button>
+    <button data-act="new-dir">＋ 目录</button>
+    <button data-act="refresh">刷新</button>
+  </div>
+  <div class="tree-wrap"><div id="tree" class="tree"></div></div>
+  <div class="drawer-foot">
+    <button id="open-linux">🐧 Linux 环境</button>
+    <button id="open-settings">⚙️ 设置</button>
+  </div>
+</aside>
+
+<div id="scrim"></div>
+
+<div class="sheet" id="menu-sheet">
+  <div class="sheet-handle"></div>
+  <div class="sheet-title">操作</div>
+  <div class="sheet-list" id="menu-list"></div>
+</div>
+
+<div class="sheet" id="linux-sheet">
+  <div class="sheet-handle"></div>
+  <div class="sheet-title">Linux 环境</div>
+  <div class="linux-status" id="linux-status">
+    <div class="linux-row"><span>发行版</span><b id="ls-distro">Ubuntu 24.04 LTS (arm64)</b></div>
+    <div class="linux-row"><span>状态</span><b id="ls-installed">未安装</b></div>
+    <div class="linux-row"><span>PHP</span><b id="ls-php">-</b></div>
+    <div class="linux-row"><span>MariaDB</span><b id="ls-db">-</b></div>
+    <div class="linux-row"><span>磁盘占用</span><b id="ls-size">-</b></div>
+  </div>
+  <div class="progress hidden" id="linux-progress">
+    <div class="progress-text" id="linux-progress-text">准备中…</div>
+    <div class="progress-track"><div class="progress-bar" id="linux-progress-bar"></div></div>
+  </div>
+  <div class="sheet-actions">
+    <button class="act primary" id="btn-linux-install">安装 Ubuntu 环境</button>
+    <button class="act" id="btn-linux-web">安装 PHP + MariaDB</button>
+    <button class="act" id="btn-linux-db-start">启动数据库</button>
+    <button class="act" id="btn-linux-db-stop">停止数据库</button>
+    <button class="act" id="btn-linux-term">打开 Ubuntu 终端</button>
+  </div>
+  <p class="sheet-tip">Ubuntu 以 proot 方式原生运行（无需 root），<code>apt</code> / <code>php</code> / <code>mysql</code> 均可用。安装 PHP 与 MariaDB 需要联网，约 300–500MB。</p>
+</div>
+
+<div class="sheet" id="settings-sheet">
+  <div class="sheet-handle"></div>
+  <div class="sheet-title">设置</div>
+  <div class="settings">
+    <label class="field">
+      <span>项目目录</span>
+      <input id="set-root" type="text" spellcheck="false">
+    </label>
+    <label class="field">
+      <span>预览端口</span>
+      <input id="set-port" type="number" inputmode="numeric" min="1024" max="65535">
+    </label>
+    <label class="field">
+      <span>字号 <b id="set-font-val">14</b>px</span>
+      <input id="set-font" type="range" min="11" max="22" step="1">
+    </label>
+    <label class="switch-row">
+      <span>自动保存</span>
+      <input id="set-autosave" type="checkbox">
+    </label>
+    <label class="switch-row">
+      <span>预览服务器模式</span>
+      <select id="set-mode">
+        <option value="auto">自动（推荐）</option>
+        <option value="static">仅静态文件</option>
+      </select>
+    </label>
+    <div class="settings-actions">
+      <button class="act" id="btn-storage">授权访问共享存储</button>
+      <button class="act primary" id="btn-settings-save">保存设置</button>
+    </div>
+  </div>
+</div>
+
+<div class="sheet" id="action-sheet">
+  <div class="sheet-handle"></div>
+  <div class="sheet-title" id="action-title">文件操作</div>
+  <div class="sheet-list" id="action-list"></div>
+</div>
+
+<div id="dialog">
+  <div class="dialog-card">
+    <div class="dialog-title" id="dialog-title">标题</div>
+    <div class="dialog-body"><input id="dialog-input" type="text" spellcheck="false"></div>
+    <div class="dialog-actions">
+      <button id="dialog-cancel">取消</button>
+      <button id="dialog-ok" class="primary">确定</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="vendor/codemirror/codemirror.js"></script>
+<script src="vendor/codemirror/mode/xml.js"></script>
+<script src="vendor/codemirror/mode/javascript.js"></script>
+<script src="vendor/codemirror/mode/css.js"></script>
+<script src="vendor/codemirror/mode/htmlmixed.js"></script>
+<script src="vendor/codemirror/mode/clike.js"></script>
+<script src="vendor/codemirror/mode/php.js"></script>
+<script src="vendor/codemirror/mode/markdown.js"></script>
+<script src="vendor/codemirror/addon/edit/closebrackets.js"></script>
+<script src="vendor/codemirror/addon/edit/matchbrackets.js"></script>
+<script src="vendor/codemirror/addon/fold/xml-fold.js"></script>
+<script src="vendor/codemirror/addon/edit/matchtags.js"></script>
+<script src="vendor/codemirror/addon/selection/active-line.js"></script>
+<script src="vendor/codemirror/addon/search/searchcursor.js"></script>
+<script src="vendor/codemirror/addon/search/search.js"></script>
+<script src="vendor/codemirror/addon/dialog/dialog.js"></script>
+<script src="vendor/codemirror/addon/comment/comment.js"></script>
+<script src="vendor/xterm/xterm.js"></script>
+<script src="vendor/xterm/addon-fit.js"></script>
+<script src="js/mock.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
